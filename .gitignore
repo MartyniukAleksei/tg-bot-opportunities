@@ -1,0 +1,27 @@
+# === Секрети — НІКОЛИ не комітити ===
+.env
+
+# === Стан, який пише програма ===
+state.json
+sent.json
+
+# === Дані та логи (run.log містить токен бота в URL!) ===
+data/
+
+# === Telethon сесії (про всяк випадок) ===
+*.session
+*.session-journal
+
+# === Python ===
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# === IDE / OS ===
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
