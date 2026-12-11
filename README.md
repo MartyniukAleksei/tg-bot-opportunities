@@ -74,21 +74,39 @@ python src/main.py
 
 Окремі етапи для калібрування: `src/ingest.py`, `src/filter.py`, `src/llm.py`.
 
-## Розклад (Windows Task Scheduler)
+## Розклад (macOS launchd)
 
-Шляхи в коді рахуються від файлу, тож робоча директорія не важлива. У PowerShell
-(заміни `$proj` на свій шлях):
+Два окремі дайджести, щоб пункти з Telegram і з GitHub не конкурували за місця:
 
-```powershell
-$proj = "C:\шлях\до\tg-opportunities"
-$action   = New-ScheduledTaskAction -Execute "$proj\.venv\Scripts\python.exe" -Argument "$proj\src\main.py"
-$trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Wednesday,Saturday -At "21:00"
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun
-Register-ScheduledTask -TaskName "tg-opportunities" -Action $action -Trigger $trigger -Settings $settings -Force
+- `deploy/com.tg-opportunities.plist` — `main.py telegram`, середа та субота о 21:00;
+- `deploy/com.tg-opportunities.github.plist` — `main.py github` (стажування SimplifyJobs
+  і AI-школи), четвер о 21:00.
+
+Шляхи в них абсолютні: якщо проєкт лежить деінде, заміни їх. Запусти `src/main.py` вручну
+хоча б раз до встановлення, щоб з'явився каталог `data/` для `data/launchd.log`.
+
+```bash
+cp deploy/com.tg-opportunities.plist deploy/com.tg-opportunities.github.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tg-opportunities.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tg-opportunities.github.plist
 ```
 
-`-StartWhenAvailable` надолужує пропущений запуск після ввімкнення; `-WakeToRun`
-будить комп зі сну. (Linux/macOS — звичайний `cron`.)
+Керування:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.tg-opportunities   # запустити зараз
+launchctl print gui/$(id -u)/com.tg-opportunities          # статус, last exit code
+launchctl bootout gui/$(id -u)/com.tg-opportunities        # вимкнути
+```
+
+Для GitHub-дайджесту — те саме з міткою `com.tg-opportunities.github`.
+
+Після зміни plist зроби `bootout`, знову скопіюй файл і виконай `bootstrap`.
+
+Якщо Мак спав у запланований час, launchd запустить прогін одразу після пробудження.
+Якщо Мак був вимкнений, прогін пропускається до наступного разу. Щоб Мак сам
+прокидався, можна виконати `sudo pmset repeat wakeorpoweron WS 20:55:00`
+(надійно працює лише від зарядки).
 
 ## Файли стану
 

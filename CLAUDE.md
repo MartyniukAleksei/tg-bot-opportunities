@@ -4,11 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-This repo is currently **docs-only** — no code exists yet. The full design lives in
-`docs/` (written in Ukrainian): `MISSION.md`, `TECHSTACK.md`, `ROADMAP.md`. Read all
-three before writing code. Build strictly phase-by-phase per `docs/ROADMAP.md`
-(phases 0 → 5), finishing each phase's "Готово коли" ("done when") criteria before
-starting the next. Phase 6 (enhancements) only after 0–5 run on real data for a week+.
+Phases 0–5 of `docs/ROADMAP.md` are implemented (`src/`) and the bot runs on a
+schedule. The design lives in `docs/` (written in Ukrainian): `MISSION.md`,
+`TECHSTACK.md`, `ROADMAP.md` — read them before changing behavior. Phase 6
+(enhancements) only after 0–5 run on real data for a week+.
 
 ## What this is
 
@@ -26,13 +25,22 @@ no queues, no vector search, no web UI, no microservices — adding any of these
 contradicts the mission. Pipeline:
 
 ```
-cron/Task Scheduler → ingest → filter → llm → digest
+launchd → ingest → filter → llm → digest
 ```
 
 - **`src/ingest.py`** — Telethon (MTProto, user session) reads new posts per channel
   since the stored `last_msg_id`. Bot API can't read subscribed channels; Telethon
   logs in as the user. Channels processed sequentially with pauses; wrap in
   `try/except FloodWaitError` → `await asyncio.sleep(e.seconds)`.
+- **`src/github_sources.py`** — curated GitHub lists via `httpx` (raw files, no auth):
+  SimplifyJobs internships `listings.json` (new by `date_posted`; US/Canada-only,
+  placement/apprentice and off-topic titles skipped) become post-shaped dicts that go
+  through filter → llm. The `awesome-ai-summerschool` README tables (new by school URL)
+  become ready digest items **without Gemini** (it silently dropped schools in large
+  batches); held events and passed deadlines are filtered and `deadline_date` parsed in
+  code. Both merge in `llm.select()` (urgent deadlines ≤ `digest.urgent_days` always
+  included first, then `min_score` / `top_n`). State lives in `state.json` under
+  `github:<repo>`; same success-only invariant.
 - **`src/filter.py`** — keyword prefilter (case-insensitive, UA+EN) to drop obvious
   noise before the LLM call. Log kept/dropped counts for keyword calibration.
 - **`src/llm.py`** — collects the **entire filtered batch into one Gemini Flash call**
@@ -57,7 +65,7 @@ whole thing idempotent and unattended-safe.
 
 ## State files (not a DB)
 
-- **`config.json`** — hand-edited: `channels`, `interests.description` (drives LLM
+- **`config.json`** — hand-edited: `channels`, `github_sources`, `interests.description` (drives LLM
   relevance), `interests.keywords` (drives prefilter), `gemini_model`, `digest`
   (`top_n`, `min_score`).
 - **`state.json`** — program-written: `{ "@channel": { "last_msg_id": N } }`.
@@ -72,14 +80,20 @@ free-tier Flash models and cuts quotas; verify the current name in Google AI Stu
 ## Commands
 
 ```
-pip install -r requirements.txt   # telethon, google-genai, httpx, python-dotenv
-python src/login.py               # one-time: interactive Telegram login → prints StringSession for .env TELEGRAM_SESSION
-python src/main.py                # run the full pipeline once (also what Task Scheduler calls)
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python src/login.py     # one-time: interactive Telegram login → prints StringSession for .env TELEGRAM_SESSION
+.venv/bin/python src/main.py telegram   # Telegram-channel digest only
+.venv/bin/python src/main.py github     # GitHub digest only (SimplifyJobs + AI schools)
+.venv/bin/python src/main.py            # both, one after another (two separate digests)
 ```
 
-Scheduling is **Windows Task Scheduler** (this is a Windows machine), running
-`python src/main.py` 1–2× per week with the project as the working directory. Logs
-go to `data/run.log`.
+There are **two separate digests** so Telegram and GitHub items never compete for the
+same `top_n` slots: each mode has its own state keys, its own `digest.<mode>` overrides
+in `config.json`, and a header line. Scheduling is **macOS launchd** (this is a Mac):
+`deploy/com.tg-opportunities.plist` (`telegram`, Wednesday and Saturday 21:00) and
+`deploy/com.tg-opportunities.github.plist` (`github`, Thursday 21:00) are copied to
+`~/Library/LaunchAgents/`. A run missed while the Mac was asleep fires on wake.
+Logs go to `data/run.log`; crashes before logging is set up go to `data/launchd.log`.
 
 ## Conventions
 

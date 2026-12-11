@@ -83,36 +83,52 @@ def _post_link(opp):
 
 
 def _format_block(opp, n):
-    """HTML-блок одного пункту з номером: назва, дедлайн, хто, лінк на пост."""
+    """HTML-блок одного пункту з номером: назва, опис, де/коли, дедлайн, хто, лінки."""
     lines = [f"{n}. <b>{html.escape(opp.get('title', '') or 'Без назви')}</b>"]
+    summary = str(opp.get("summary") or "").strip()
+    if summary:
+        lines.append(html.escape(summary[:1].upper() + summary[1:]))
+    for icon, key in (("📍", "location"), ("🗓", "dates")):
+        if opp.get(key):
+            lines.append(f"{icon} {html.escape(str(opp[key]))}")
     deadline = opp.get("deadline")
-    if deadline:
-        lines.append(f"⏳ Дедлайн: {html.escape(str(deadline))}")
+    lines.append(f"⏳ Дедлайн: {html.escape(str(deadline)) if deadline else 'не вказано'}")
     elig = opp.get("eligibility")
     if elig:
         elig = str(elig)[:MAX_ELIG_LEN]
         lines.append(f"👥 {html.escape(elig)}")
+    links = []
+    link = (opp.get("link") or "").strip()
+    if link.startswith(("http://", "https://")):
+        links.append(f'<a href="{html.escape(link, quote=True)}">Подати / деталі</a>')
     post = _post_link(opp)
-    if post:
-        lines.append(f'🔗 <a href="{html.escape(post, quote=True)}">Перейти до поста</a>')
+    if post and post != link:
+        links.append(f'<a href="{html.escape(post, quote=True)}">Пост у Telegram</a>')
+    if links:
+        lines.append("🔗 " + " · ".join(links))
     return "\n".join(lines)
 
 
-def format_digest(opportunities):
+def format_digest(opportunities, header=None):
     """Згрупувати за типом і зібрати у чанки ≤ CHUNK_LIMIT. Повертає list[str]."""
     # Групи в порядку максимального score спадно; усередині — як прийшли (за score).
+    # Термінові (дедлайн скоро, позначені в llm.extract) — окремою групою на початку.
+    URGENT = "🔥 Дедлайн скоро"
     groups = {}
     for opp in opportunities:
-        groups.setdefault(opp.get("type", "Інше") or "Інше", []).append(opp)
+        typ = URGENT if opp.get("_urgent") else (opp.get("type", "Інше") or "Інше")
+        groups.setdefault(typ, []).append(opp)
     ordered_types = sorted(
-        groups,
+        (t for t in groups if t != URGENT),
         key=lambda t: max(o.get("relevance_score", 0) for o in groups[t]),
         reverse=True,
     )
+    if URGENT in groups:
+        ordered_types.insert(0, URGENT)
 
     chunks = []
-    buf = []
-    size = 0
+    buf = [f"<b>{html.escape(header)}</b>"] if header else []
+    size = len(buf[0]) + 2 if buf else 0
     idx = 0  # наскрізна нумерація пунктів через увесь дайджест
 
     def flush():
@@ -148,7 +164,7 @@ async def send_message(client, token, chat_id, text):
     resp.raise_for_status()
 
 
-async def deliver(config, opportunities):
+async def deliver(config, opportunities, header=None):
     """Відсіяти надіслане, надіслати нове, оновити sent.json. Повертає к-сть надісланих."""
     sent = storage.load_json(SENT_PATH, [])
     fresh = filter_unseen(opportunities, sent)
@@ -161,7 +177,7 @@ async def deliver(config, opportunities):
     if not (token and chat_id):
         raise SystemExit("Немає BOT_TOKEN / MY_CHAT_ID у .env. Див. get_chat_id.py.")
 
-    chunks = format_digest(fresh)
+    chunks = format_digest(fresh, header=header)
     log.info("deliver: %d нових можливостей, %d повідомлень", len(fresh), len(chunks))
 
     async with httpx.AsyncClient(timeout=30) as client:

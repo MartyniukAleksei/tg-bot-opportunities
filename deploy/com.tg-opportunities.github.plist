@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd-задача: GitHub-дайджест (режим github: стажування SimplifyJobs + AI-школи)
+  щочетверга о 21:00. Telegram-дайджест — deploy/com.tg-opportunities.plist (ср, сб).
+  Якщо Мак спав у цей час, launchd запустить пропущений прогін після пробудження.
+  Встановлення: cp deploy/com.tg-opportunities.github.plist ~/Library/LaunchAgents/
+                launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tg-opportunities.github.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tg-opportunities.github</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/.venv/bin/python</string>
+        <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/src/main.py</string>
+        <string>github</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>4</integer>
+        <key>Hour</key>
+        <integer>21</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <!-- Падіння до налаштування логера (напр. ImportError); звичайний лог — data/run.log -->
+    <key>StandardOutPath</key>
+    <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/data/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/data/launchd.log</string>
+</dict>
+</plist>

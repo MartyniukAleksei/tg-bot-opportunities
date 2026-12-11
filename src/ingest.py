@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from telethon import TelegramClient
 from telethon.errors import FloodWaitError
 from telethon.sessions import StringSession
-from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl
+from telethon.tl.types import InputPeerChannel, MessageEntityTextUrl, MessageEntityUrl
 
 import storage
 
@@ -28,8 +28,16 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(PROJECT_ROOT, "config.json")
 STATE_PATH = os.path.join(PROJECT_ROOT, "state.json")
 ENV_PATH = os.path.join(PROJECT_ROOT, ".env")
+# Кеш "@username" → [channel_id, access_hash]. StringSession не зберігає сутності між
+# запусками, тож без кешу кожен прогін робить ResolveUsername на кожен канал, а Telegram
+# суворо лімітує цей метод (сотні викликів на день → FloodWait на ~добу).
+# Це кеш, а не прогрес: зберігається одразу, інваріант state.json не зачіпає.
+PEERS_PATH = os.path.join(PROJECT_ROOT, "data", "peers.json")
 
 PAUSE_SEC = 1.0  # пауза між каналами, щоб не дратувати rate-limit
+# Довший FloodWait не чекаємо: канал пропускається (стан не зсувається, повториться
+# наступного прогону), щоб один ліміт не підвісив весь прогін на години.
+MAX_FLOOD_WAIT_SEC = 300
 
 log = logging.getLogger("tg-opportunities.ingest")
 
@@ -96,9 +104,14 @@ async def fetch_new(config, state):
                 "Сесія недійсна або протермінована. Перезапусти: python src/login.py"
             )
 
+        peers = storage.load_json(PEERS_PATH, default={})
         for channel in channels:
             last_id = state.get(channel, {}).get("last_msg_id", 0)
-            collected, max_id = await _read_channel(client, channel, last_id, cutoff)
+            peer = await _resolve_peer(client, channel, peers)
+            if peer is None:
+                await asyncio.sleep(PAUSE_SEC)
+                continue
+            collected, max_id = await _read_channel(client, channel, peer, last_id, cutoff)
             messages.extend(collected)
             if max_id > last_id:
                 new_state[channel] = {"last_msg_id": max_id}
@@ -111,10 +124,32 @@ async def fetch_new(config, state):
     return messages, new_state
 
 
-async def _read_channel(client, channel, last_id, cutoff):
+async def _resolve_peer(client, channel, peers):
+    """InputPeer каналу: з кешу peers.json, або через ResolveUsername (і в кеш).
+
+    Повертає None, якщо канал не вдалося знайти — тоді його пропускаємо.
+    """
+    cached = peers.get(channel)
+    if cached:
+        return InputPeerChannel(cached[0], cached[1])
+    try:
+        peer = await client.get_input_entity(channel)
+    except FloodWaitError as e:
+        log.warning("%s: FloodWait %d с на пошук username — пропускаю канал", channel, e.seconds)
+        return None
+    except Exception:
+        log.exception("%s: не вдалося знайти канал — пропускаю", channel)
+        return None
+    if isinstance(peer, InputPeerChannel):
+        peers[channel] = [peer.channel_id, peer.access_hash]
+        storage.save_json(PEERS_PATH, peers)
+    return peer
+
+
+async def _read_channel(client, channel, peer, last_id, cutoff):
     """Прочитати один канал. Інкрементально (min_id) або backfill за датою (перший раз).
 
-    FloodWaitError → чекаємо й повторюємо канал. Інші помилки логуємо й повертаємо
+    FloodWaitError → чекаємо й повторюємо канал (довший за MAX_FLOOD_WAIT_SEC — пропуск). Інші помилки логуємо й повертаємо
     порожньо, щоб стан каналу лишився старим (нічого не загубиться, повториться далі).
     """
     if last_id:
@@ -126,7 +161,7 @@ async def _read_channel(client, channel, last_id, cutoff):
         collected = []
         max_id = last_id
         try:
-            async for msg in client.iter_messages(channel, **kwargs):
+            async for msg in client.iter_messages(peer, **kwargs):
                 max_id = max(max_id, msg.id)
                 collected.append({
                     "channel": channel,
@@ -137,6 +172,9 @@ async def _read_channel(client, channel, last_id, cutoff):
                 })
             return collected, max_id
         except FloodWaitError as e:
+            if e.seconds > MAX_FLOOD_WAIT_SEC:
+                log.warning("%s: FloodWait %d с — задовго, пропускаю канал", channel, e.seconds)
+                return [], last_id
             log.warning("%s: FloodWait %d с — чекаю й повторюю", channel, e.seconds)
             await asyncio.sleep(e.seconds)
         except Exception:

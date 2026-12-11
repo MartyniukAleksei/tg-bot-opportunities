@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd-задача: дайджест із Telegram-каналів (режим telegram) у середу та суботу о 21:00.
+  GitHub-дайджест — окрема задача deploy/com.tg-opportunities.github.plist (четвер).
+  Якщо Мак спав у цей час, launchd запустить пропущений прогін після пробудження.
+  Встановлення: cp deploy/com.tg-opportunities.plist ~/Library/LaunchAgents/
+                launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tg-opportunities.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tg-opportunities</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/.venv/bin/python</string>
+        <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/src/main.py</string>
+        <string>telegram</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities</string>
+
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Weekday</key>
+            <integer>3</integer>
+            <key>Hour</key>
+            <integer>21</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+        <dict>
+            <key>Weekday</key>
+            <integer>6</integer>
+            <key>Hour</key>
+            <integer>21</integer>
+            <key>Minute</key>
+            <integer>0</integer>
+        </dict>
+    </array>
+
+    <!-- Падіння до налаштування логера (напр. ImportError); звичайний лог — data/run.log -->
+    <key>StandardOutPath</key>
+    <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/data/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/alekseimartyniuk/Developer/tg-bot-opportunities/data/launchd.log</string>
+</dict>
+</plist>
